@@ -1,18 +1,18 @@
-#' Predict from the VBART... whatever that means
+#' Predict from a fitted vBart model
 #'
-#' This function runs the VBART prediction.
+#' @param vbart_obj A fitted model from [vbart_sampler()].
+#' @param new_lon A numeric vector of longitudes in degrees.
+#' @param new_lat A numeric vector of latitudes in degrees.
 #'
-#' @param y A vector of data points.
-#' @param n_samples A scalar giving the number of samples.
-#' @param n_trees A scalar giving the number of trees.
-#' @param delta A scalar parameter used to parameterize the underlying Poisson distribution.
-#' @param lon A vector of longitudes.
-#' @param lat A vector of latitudes.
-#'
-#' @return A list of results.
+#' @return A matrix with one row per MCMC iteration and one column per new point.
 #' @export
 #' @examples
-#' vbart_sampler(y, 1000, 50, 2, lon, lat)
+#' set.seed(1)
+#' lon <- runif(50, -111.2, -109.3)
+#' lat <- runif(50, 40.5, 41.0)
+#' y <- ifelse(lon > -110.25, 2, 0) + rnorm(50, sd = 0.25)
+#' fit <- vbart_sampler(y, 200, 10, 2, lon, lat, seed = 1)
+#' pred <- predict_vbart(fit, c(-111, -109.5), c(40.7, 40.7))
 predict_vbart <- function(vbart_obj, new_lon, new_lat) {
-  .Call(.predict_vbart, vbart_obj, new_lon, new_lat)
+  .Call(.predict_vbart, vbart_obj, as.double(new_lon), as.double(new_lat))
 }

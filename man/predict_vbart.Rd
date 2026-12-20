@@ -2,29 +2,28 @@
 % Please edit documentation in R/predict_vbart.R
 \name{predict_vbart}
 \alias{predict_vbart}
-\title{Predict from the VBART... whatever that means}
+\title{Predict from a fitted vBart model}
 \usage{
 predict_vbart(vbart_obj, new_lon, new_lat)
 }
 \arguments{
-\item{y}{A vector of data points.}
+\item{vbart_obj}{A fitted model from \code{\link[=vbart_sampler]{vbart_sampler()}}.}
 
-\item{n_samples}{A scalar giving the number of samples.}
+\item{new_lon}{A numeric vector of longitudes in degrees.}
 
-\item{n_trees}{A scalar giving the number of trees.}
-
-\item{delta}{A scalar parameter used to parameterize the underlying Poisson distribution.}
-
-\item{lon}{A vector of longitudes.}
-
-\item{lat}{A vector of latitudes.}
+\item{new_lat}{A numeric vector of latitudes in degrees.}
 }
 \value{
-A list of results.
+A matrix with one row per MCMC iteration and one column per new point.
 }
 \description{
-This function runs the VBART prediction.
+Predict from a fitted vBart model
 }
 \examples{
-vbart_sampler(y, 1000, 50, 2, lon, lat)
+set.seed(1)
+lon <- runif(50, -111.2, -109.3)
+lat <- runif(50, 40.5, 41.0)
+y <- ifelse(lon > -110.25, 2, 0) + rnorm(50, sd = 0.25)
+fit <- vbart_sampler(y, 200, 10, 2, lon, lat, seed = 1)
+pred <- predict_vbart(fit, c(-111, -109.5), c(40.7, 40.7))
 }

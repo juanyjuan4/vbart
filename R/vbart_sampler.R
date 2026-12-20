@@ -1,18 +1,36 @@
-#' Sample from the VBART... whatever that means
+#' Fit the vBart model
 #'
-#' This function runs the VBART sampler.
+#' Runs the MCMC sampler for a sum of random Voronoi partitions ("trees") over
+#' geographic locations. In each tree, the number of random centers is
+#' Poisson(\code{delta}), each observation belongs to its nearest center by
+#' great-circle distance, and each cell has its own mean.
 #'
-#' @param y A vector of data points.
-#' @param n_samples A scalar giving the number of samples.
-#' @param n_trees A scalar giving the number of trees.
-#' @param delta A scalar parameter used to parameterize the underlying Poisson distribution.
-#' @param lon A vector of longitudes.
-#' @param lat A vector of latitudes.
+#' @param y A numeric vector of responses, with no missing values.
+#' @param n_samples Number of MCMC iterations to run, including the initial state.
+#' @param n_trees Number of partitions summed in the model.
+#' @param delta Mean of the Poisson prior on the number of random centers per tree.
+#' @param lon A numeric vector of longitudes in degrees, the same length as \code{y}.
+#' @param lat A numeric vector of latitudes in degrees, the same length as \code{y}.
+#' @param seed An integer seed for reproducible results. If \code{NULL}, one is
+#'   drawn from R's random number generator, so \code{set.seed()} also works.
 #'
-#' @return A list of results.
+#' @return A fitted model as a JSON string, for use with [get_yhat_mat()] and
+#'   [predict_vbart()].
 #' @export
 #' @examples
-#' vbart_sampler(y, 1000, 50, 2, lon, lat)
-vbart_sampler <- function(y, n_samples, n_trees, delta, lon, lat) {
-  .Call(.vbart_sampler, y, n_samples, n_trees, delta, lon, lat)
+#' set.seed(1)
+#' lon <- runif(50, -111.2, -109.3)
+#' lat <- runif(50, 40.5, 41.0)
+#' y <- ifelse(lon > -110.25, 2, 0) + rnorm(50, sd = 0.25)
+#' fit <- vbart_sampler(y, 200, 10, 2, lon, lat, seed = 1)
+#' yhat <- get_yhat_mat(fit)
+vbart_sampler <- function(y, n_samples, n_trees, delta, lon, lat, seed = NULL) {
+  y <- as.double(y)
+  lon <- as.double(lon)
+  lat <- as.double(lat)
+  if (anyNA(y) || anyNA(lon) || anyNA(lat)) {
+    stop("'y', 'lon' and 'lat' must not contain missing values.")
+  }
+  if (is.null(seed)) seed <- sample.int(.Machine$integer.max, 1)
+  .Call(.vbart_sampler, y, n_samples, n_trees, as.double(delta), lon, lat, seed)
 }
