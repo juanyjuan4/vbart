@@ -1,15 +1,27 @@
 Package: vbart
-Title: A Short Phrase in Title Case
-Version: 0.1.0
-Authors@R: c(person(given = "First", family = "Last", role = c("aut", "cre"), email = "name@gmail.com", comment = c(ORCID = "ORCID-ID")),
+Title: Bayesian Additive Regression with Random Voronoi Partitions
+Version: 0.2.0
+Authors@R: c(
+    person(given = "John", family = "Whetten", role = c("aut", "cre"),
+           email = "73352285+juanyjuan4@users.noreply.github.com"),
+    person(given = "Daniel", family = "Smith", role = "aut"),
+    person(given = "Benjamin", family = "Dahl", role = "aut"),
     person(given = "David B.", family = "Dahl", email = "dahl@stat.byu.edu", role = "cph", comment = "Rust crates: roxido, roxido_macro."),
     person(given = "Alex", family = "Crichton", email = "alex@alexcrichton.com", role = "cph", comment = "Rust crate: proc-macro2."),
     person(given = "David", family = "Tolnay", email = "dtolnay@gmail.com", role = "cph", comment = "Rust crates: syn, proc-macro2, quote, unicode-ident."),
     person(given = "Unicode, Inc.", role = "cph", comment = "Rust crate: unicode-ident.")
     )
-Description: One paragraph description of what the package does.
+Description: Fits a sum of random Voronoi partitions ("trees") to a numeric
+    response by Markov chain Monte Carlo, in the spirit of Bayesian additive
+    regression trees. In each tree, the number of centers follows a Poisson
+    distribution, centers are placed uniformly over the range of the
+    predictors, and each observation belongs to its nearest center. Distances
+    are standardized Euclidean by default, with great-circle (haversine)
+    distance available for a longitude and latitude pair, so spatial and
+    non-spatial predictors can be combined. The sampler is written in Rust.
 License: MIT + file LICENSE | Apache License 2.0
 Depends: R (>= 4.2.0)
+Imports: stats
 SystemRequirements: Cargo (Rust's package manager), rustc (>= 1.65)
 Suggests: testthat (>= 3.0.0)
 Encoding: UTF-8
