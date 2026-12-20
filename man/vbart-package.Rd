@@ -2,7 +2,6 @@
 % Please edit documentation in R/roxido.R
 \docType{package}
 \name{vbart-package}
-\alias{vbart}
 \alias{vbart-package}
 \title{vbart: A Short Phrase in Title Case}
 \description{
