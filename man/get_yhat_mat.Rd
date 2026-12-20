@@ -2,19 +2,25 @@
 % Please edit documentation in R/get_yhat_mat.R
 \name{get_yhat_mat}
 \alias{get_yhat_mat}
-\title{Sample from the VBART... whatever that means}
+\title{Fitted values from a vBart model}
 \usage{
 get_yhat_mat(vbart_obj)
 }
 \arguments{
-\item{vbart_obj}{}
+\item{vbart_obj}{A fitted model from \code{\link[=vbart_sampler]{vbart_sampler()}}.}
 }
 \value{
-A matrix of results.
+A matrix with one row per MCMC iteration and one column per
+observation. Row 1 is the initial state.
 }
 \description{
-This function runs the VBART sampler.
+Fitted values from a vBart model
 }
 \examples{
-vbart_sampler(y, 1000, 50, 2, lon, lat)
+set.seed(1)
+lon <- runif(50, -111.2, -109.3)
+lat <- runif(50, 40.5, 41.0)
+y <- ifelse(lon > -110.25, 2, 0) + rnorm(50, sd = 0.25)
+fit <- vbart_sampler(y, 200, 10, 2, lon, lat, seed = 1)
+yhat <- get_yhat_mat(fit)
 }

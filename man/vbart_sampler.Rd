@@ -2,29 +2,41 @@
 % Please edit documentation in R/vbart_sampler.R
 \name{vbart_sampler}
 \alias{vbart_sampler}
-\title{Sample from the VBART... whatever that means}
+\title{Fit the vBart model}
 \usage{
-vbart_sampler(y, n_samples, n_trees, delta, lon, lat)
+vbart_sampler(y, n_samples, n_trees, delta, lon, lat, seed = NULL)
 }
 \arguments{
-\item{y}{A vector of data points.}
+\item{y}{A numeric vector of responses, with no missing values.}
 
-\item{n_samples}{A scalar giving the number of samples.}
+\item{n_samples}{Number of MCMC iterations to run, including the initial state.}
 
-\item{n_trees}{A scalar giving the number of trees.}
+\item{n_trees}{Number of partitions summed in the model.}
 
-\item{delta}{A scalar parameter used to parameterize the underlying Poisson distribution.}
+\item{delta}{Mean of the Poisson prior on the number of random centers per tree.}
 
-\item{lon}{A vector of longitudes.}
+\item{lon}{A numeric vector of longitudes in degrees, the same length as \code{y}.}
 
-\item{lat}{A vector of latitudes.}
+\item{lat}{A numeric vector of latitudes in degrees, the same length as \code{y}.}
+
+\item{seed}{An integer seed for reproducible results. If \code{NULL}, one is
+drawn from R's random number generator, so \code{set.seed()} also works.}
 }
 \value{
-A list of results.
+A fitted model as a JSON string, for use with \code{\link[=get_yhat_mat]{get_yhat_mat()}} and
+\code{\link[=predict_vbart]{predict_vbart()}}.
 }
 \description{
-This function runs the VBART sampler.
+Runs the MCMC sampler for a sum of random Voronoi partitions ("trees") over
+geographic locations. In each tree, the number of random centers is
+Poisson(\code{delta}), each observation belongs to its nearest center by
+great-circle distance, and each cell has its own mean.
 }
 \examples{
-vbart_sampler(y, 1000, 50, 2, lon, lat)
+set.seed(1)
+lon <- runif(50, -111.2, -109.3)
+lat <- runif(50, 40.5, 41.0)
+y <- ifelse(lon > -110.25, 2, 0) + rnorm(50, sd = 0.25)
+fit <- vbart_sampler(y, 200, 10, 2, lon, lat, seed = 1)
+yhat <- get_yhat_mat(fit)
 }
