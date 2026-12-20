@@ -5,7 +5,14 @@ mod sampler;
 
 use rand::SeedableRng;
 use rand_pcg::Pcg64Mcg;
-use sampler::{Bounds, Metric, Retval, Settings};
+use sampler::{Bounds, Metric, Prior, Retval, Settings};
+
+/// Read a fit stored by `vbart_sampler`.
+fn load(vbart_obj: &RVector<u8>) -> Retval {
+    bincode::deserialize(vbart_obj.slice())
+        .map_err(|_| "This is not a fitted vbart model, or it was made by an incompatible version.")
+        .stop()
+}
 
 /// Rows of a column-major R matrix.
 fn matrix_rows(x: &RMatrix<f64>) -> Vec<Vec<f64>> {
@@ -17,14 +24,20 @@ fn matrix_rows(x: &RMatrix<f64>) -> Vec<Vec<f64>> {
 /// Fit the model.
 ///
 /// `geo_cols` is empty for no haversine, or the 0-based (longitude, latitude)
-/// columns of `x`. A `geo_scale` that is NA uses the default scale.
+/// columns of `x`. A `geo_scale` that is NA uses the default scale. `k`,
+/// `tau_a` and `tau_b` set the priors on the internal [-0.5, 0.5] scale of y.
 #[roxido]
 fn vbart_sampler(
     y: &RVector<f64>,
     x: &RMatrix<f64>,
     n_samples: usize,
+    burn_in: usize,
+    thin: usize,
     n_trees: usize,
     delta: f64,
+    k: f64,
+    tau_a: f64,
+    tau_b: f64,
     geo_cols: &RVector<i32>,
     geo_scale: f64,
     standardize: bool,
@@ -36,8 +49,8 @@ fn vbart_sampler(
     if x.ncol() < 1 {
         stop!("At least one predictor is needed.");
     }
-    if n_samples < 1 || n_trees < 1 {
-        stop!("'n_samples' and 'n_trees' must be at least 1.");
+    if !(k > 0.0 && tau_a > 0.0 && tau_b > 0.0) {
+        stop!("'k' and the noise prior parameters must be positive.");
     }
     let geo = match geo_cols.slice() {
         [] => None,
@@ -48,19 +61,29 @@ fn vbart_sampler(
     let rows = matrix_rows(x);
     let metric = Metric::new(&rows, geo, standardize, geo_scale).stop();
     let bounds = Bounds::from_data(&rows);
-    let settings = Settings { n_samples, n_trees, delta };
+    let prior = Prior::bart(k, n_trees, tau_a, tau_b);
+    let settings = Settings { n_samples, burn_in, thin, n_trees, delta, prior };
     let mut rng = Pcg64Mcg::seed_from_u64(seed as u64);
-    let retval = sampler::run(&mut rng, y.slice(), &rows, metric, bounds, &settings, |scan| {
-        if (scan + 1) % 100 == 0 {
-            rprintln!("Iteration {} of {}", scan + 1, n_samples);
+    let retval = sampler::run(&mut rng, y.slice(), &rows, metric, bounds, &settings, |iter, total| {
+        if iter % 100 == 0 {
+            if R::check_user_interrupt() {
+                stop!("Interrupted by the user.");
+            }
+            if iter % 1000 == 0 || iter == total {
+                rprintln!("Iteration {} of {}", iter, total);
+            }
         }
-    });
-    serde_json::to_string(&retval).stop().as_str().to_r(pc)
+    })
+    .stop();
+    let bytes = bincode::serialize(&retval).stop();
+    let ret = RVector::<u8>::new(bytes.len(), pc);
+    ret.slice_mut().copy_from_slice(&bytes);
+    ret
 }
 
 #[roxido]
-fn predict_vbart(vbart_obj: &RScalar<char>, new_x: &RMatrix<f64>) {
-    let fit: Retval = serde_json::from_str(vbart_obj.get().stop()).stop();
+fn predict_vbart(vbart_obj: &RVector<u8>, new_x: &RMatrix<f64>) {
+    let fit = load(vbart_obj);
     let p = fit.bounds.lower.len();
     if new_x.ncol() != p {
         stop!("The new data must have {} columns, the same as the training data.", p);
@@ -76,8 +99,8 @@ fn predict_vbart(vbart_obj: &RScalar<char>, new_x: &RMatrix<f64>) {
 }
 
 #[roxido]
-fn get_yhat_mat(vbart_obj: &RScalar<char>) {
-    let fit: Retval = serde_json::from_str(vbart_obj.get().stop()).stop();
+fn get_yhat_mat(vbart_obj: &RVector<u8>) {
+    let fit = load(vbart_obj);
     let nrow = fit.yhat_mat.len();
     let ncol = fit.yhat_mat.first().map_or(0, |r| r.len());
     let ret = RMatrix::from_value(0.0, nrow, ncol, pc);
@@ -90,8 +113,8 @@ fn get_yhat_mat(vbart_obj: &RScalar<char>) {
 }
 
 #[roxido]
-fn get_tau(vbart_obj: &RScalar<char>) {
-    let fit: Retval = serde_json::from_str(vbart_obj.get().stop()).stop();
+fn get_tau(vbart_obj: &RVector<u8>) {
+    let fit = load(vbart_obj);
     let ret = RVector::from_value(0.0, fit.tau_vec.len(), pc);
     for (i, &t) in fit.tau_vec.iter().enumerate() {
         ret.set(i, t).stop();

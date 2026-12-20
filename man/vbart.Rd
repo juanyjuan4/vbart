@@ -8,8 +8,13 @@ vbart(
   y,
   X,
   n_samples = 1000,
+  burn_in = 250,
+  thin = 1,
   n_trees = 50,
   delta = 2,
+  k = 2,
+  sigma_df = 3,
+  sigma_quant = 0.9,
   haversine = NULL,
   geo_scale = NULL,
   standardize = TRUE,
@@ -23,12 +28,23 @@ vbart(
 of \code{y}. Every column is used. Circular variables such as aspect in degrees
 are best entered as their sine and cosine.}
 
-\item{n_samples}{Number of MCMC iterations, including the initial state.}
+\item{n_samples}{Number of posterior draws to keep.}
+
+\item{burn_in}{Number of initial iterations to discard.}
+
+\item{thin}{Keep every \code{thin}-th iteration after the burn-in. The sampler
+runs \code{burn_in + n_samples * thin} iterations in total.}
 
 \item{n_trees}{Number of partitions summed in the model.}
 
 \item{delta}{Mean of the Poisson prior on the number of centers per tree,
 beyond the first.}
+
+\item{k}{Shrinkage of the cell means. Larger values pull the fit more
+strongly toward the mean of \code{y}.}
+
+\item{sigma_df, sigma_quant}{Degrees of freedom and quantile of the prior on
+the noise variance, as described above.}
 
 \item{haversine}{\code{NULL} for Euclidean distance only, or two column names or
 indices of \code{X}: longitude first, then latitude, both in degrees.}
@@ -61,6 +77,13 @@ its standard deviation. Use \code{haversine} to name a longitude and latitude
 pair, in degrees, that should be measured by great-circle distance instead.
 When there are other columns too, the great-circle distance is divided by
 \code{geo_scale} meters and combined with the Euclidean part.
+
+As in BART, \code{y} is rescaled internally to the range -0.5 to 0.5. Each cell
+mean has prior N(0, (0.5 / (k sqrt(n_trees)))^2), so the sum of the trees
+has prior standard deviation 0.5 / \code{k} on that scale. The noise variance
+has a scaled inverse chi-squared prior with \code{sigma_df} degrees of freedom,
+set so that the prior probability that the noise standard deviation is
+below the standard deviation of \code{y} is \code{sigma_quant}.
 }
 \examples{
 set.seed(1)
@@ -68,7 +91,7 @@ X <- data.frame(lon = runif(80, -111.2, -109.3),
                 lat = runif(80, 40.5, 41.0),
                 elev = runif(80, 6000, 11000))
 y <- ifelse(X$elev > 8500, 2, 0) + rnorm(80, sd = 0.25)
-fit <- vbart(y, X, n_samples = 300, n_trees = 20,
+fit <- vbart(y, X, n_samples = 200, burn_in = 100, n_trees = 20,
              haversine = c("lon", "lat"), seed = 1)
 fit
 head(fitted(fit))

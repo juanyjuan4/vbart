@@ -4,7 +4,7 @@
 \alias{predict.vbart}
 \title{Predictions from a vBart model}
 \usage{
-\method{predict}{vbart}(object, newdata, draws = FALSE, burn_in = NULL, ...)
+\method{predict}{vbart}(object, newdata, draws = FALSE, ...)
 }
 \arguments{
 \item{object}{A fitted model from \code{\link[=vbart]{vbart()}}.}
@@ -13,11 +13,8 @@
 predictors. Columns are matched by name when the training data had names.}
 
 \item{draws}{If \code{FALSE}, the posterior mean prediction for each row. If
-\code{TRUE}, a matrix with one row per MCMC iteration and one column per row of
+\code{TRUE}, a matrix with one row per kept draw and one column per row of
 \code{newdata}.}
-
-\item{burn_in}{Number of initial iterations to leave out of the posterior
-mean. Defaults to the first half. Not used when \code{draws = TRUE}.}
 
 \item{...}{Not used.}
 }
