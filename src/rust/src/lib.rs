@@ -88,3 +88,13 @@ fn get_yhat_mat(vbart_obj: &RScalar<char>) {
     }
     ret
 }
+
+#[roxido]
+fn get_tau(vbart_obj: &RScalar<char>) {
+    let fit: Retval = serde_json::from_str(vbart_obj.get().stop()).stop();
+    let ret = RVector::from_value(0.0, fit.tau_vec.len(), pc);
+    for (i, &t) in fit.tau_vec.iter().enumerate() {
+        ret.set(i, t).stop();
+    }
+    ret
+}
