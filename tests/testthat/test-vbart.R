@@ -7,15 +7,26 @@ make_data <- function(n = 60) {
   list(y = y, X = X)
 }
 
-test_that("fitted draws have one row per iteration and a real first row", {
+test_that("only kept draws are returned, and fitted() averages them", {
   d <- make_data()
-  fit <- vbart(d$y, d$X, n_samples = 50, n_trees = 5, seed = 1)
+  fit <- vbart(d$y, d$X, n_samples = 50, burn_in = 20, thin = 3, n_trees = 5, seed = 1)
   expect_s3_class(fit, "vbart")
   draws <- fitted(fit, draws = TRUE)
   expect_equal(dim(draws), c(50L, length(d$y)))
-  expect_false(all(draws[1, ] == 0))
-  expect_equal(fitted(fit), colMeans(draws[26:50, ]))
-  expect_equal(fitted(fit, burn_in = 10), colMeans(draws[11:50, ]))
+  expect_equal(fitted(fit), colMeans(draws))
+})
+
+test_that("the fit is on the scale of y and does not overfit pure noise", {
+  set.seed(11)
+  n <- 100
+  X <- data.frame(a = runif(n), b = runif(n))
+  y <- 1000 + rnorm(n, sd = 5)
+  fit <- vbart(y, X, n_samples = 300, burn_in = 200, n_trees = 20, seed = 11)
+  sigma <- 1 / sqrt(.Call(vbart:::.get_tau, fit$fit))
+  expect_gt(mean(sigma), 4)
+  expect_lt(mean(sigma), 6.5)
+  expect_lt(sd(fitted(fit)), 2)
+  expect_equal(mean(fitted(fit)), mean(y), tolerance = 0.01)
 })
 
 test_that("the same seed gives the same fit", {
@@ -58,6 +69,8 @@ test_that("bad inputs are rejected", {
   expect_error(vbart(d$y, d$X, haversine = c("lon", "lat"), geo_scale = -1), "geo_scale")
   expect_error(vbart(d$y, data.frame(d$X, site = "a")), "Not numeric: site")
   expect_error(vbart(d$y[-1], d$X), "one row per element")
+  expect_error(vbart(rep(1, 60), d$X), "two different values")
+  expect_error(vbart(d$y, d$X, sigma_quant = 1), "sigma_quant")
 })
 
 test_that("print shows the setup", {

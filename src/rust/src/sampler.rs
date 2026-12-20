@@ -4,17 +4,15 @@
 //! Each g_j is piecewise constant on a random Voronoi partition of predictor
 //! space: there are 1 + Poisson(delta) centers drawn uniformly over the range of
 //! the data, each observation belongs to its nearest center under a `Metric`,
-//! and each cell has a mean mu ~ N(0, 1). tau ~ Gamma(2, rate = 2).
+//! and each cell has a mean mu ~ N(0, 1 / mu_prec). tau ~ Gamma(tau_a, rate = tau_b).
+//! As in BART, y is rescaled internally to [-0.5, 0.5], and the priors are on
+//! that scale.
 
 use geo::prelude::*;
 use geo::Point;
 use rand::Rng;
 use rand_distr::{Distribution, Gamma, Normal, Poisson, Uniform};
 use serde::{Deserialize, Serialize};
-
-// Prior on tau: Gamma(shape = TAU_A, rate = TAU_B).
-const TAU_A: f64 = 2.0;
-const TAU_B: f64 = 2.0;
 
 // Each side of the region centers are drawn from extends past the data by this
 // fraction of the data's range.
@@ -197,25 +195,45 @@ impl Partition {
     }
 }
 
+/// Prior settings, on the internal [-0.5, 0.5] scale of y.
+#[derive(Clone, Copy, Debug)]
+pub struct Prior {
+    /// Prior precision of each cell mean.
+    pub mu_prec: f64,
+    /// Gamma(shape, rate) prior on the noise precision.
+    pub tau_a: f64,
+    pub tau_b: f64,
+}
+
+impl Prior {
+    /// BART's cell-mean prior: sd 0.5 / (k sqrt(n_trees)), so the sum of the
+    /// trees has prior sd 0.5 / k on the [-0.5, 0.5] scale.
+    pub fn bart(k: f64, n_trees: usize, tau_a: f64, tau_b: f64) -> Self {
+        let sd = 0.5 / (k * (n_trees as f64).sqrt());
+        Prior { mu_prec: 1.0 / (sd * sd), tau_a, tau_b }
+    }
+}
+
 /// Log marginal likelihood of the residuals given a partition, with the cell
 /// means integrated out, dropping terms that are the same for every partition.
-pub fn log_marginal(sums: &[f64], counts: &[f64], tau: f64) -> f64 {
+/// The ln(mu_prec) term depends on the number of cells, so it is kept.
+pub fn log_marginal(sums: &[f64], counts: &[f64], tau: f64, mu_prec: f64) -> f64 {
     sums.iter()
         .zip(counts)
         .map(|(&s, &n)| {
-            let prec = 1.0 + tau * n;
-            -prec.ln() + tau * tau * s * s / prec
+            let prec = mu_prec + tau * n;
+            (mu_prec / prec).ln() + tau * tau * s * s / prec
         })
         .sum::<f64>()
         / 2.0
 }
 
 /// Gibbs draw of the cell means given the residual sums and counts.
-pub fn sample_mu<R: Rng>(rng: &mut R, sums: &[f64], counts: &[f64], tau: f64) -> Vec<f64> {
+pub fn sample_mu<R: Rng>(rng: &mut R, sums: &[f64], counts: &[f64], tau: f64, mu_prec: f64) -> Vec<f64> {
     sums.iter()
         .zip(counts)
         .map(|(&s, &n)| {
-            let prec = 1.0 + tau * n;
+            let prec = mu_prec + tau * n;
             Normal::new(tau * s / prec, 1.0 / prec.sqrt())
                 .unwrap()
                 .sample(rng)
@@ -224,10 +242,10 @@ pub fn sample_mu<R: Rng>(rng: &mut R, sums: &[f64], counts: &[f64], tau: f64) ->
 }
 
 /// Gibbs draw of the noise precision.
-pub fn sample_tau<R: Rng>(rng: &mut R, yhat: &[f64], dy: &[f64]) -> f64 {
+pub fn sample_tau<R: Rng>(rng: &mut R, yhat: &[f64], dy: &[f64], prior: &Prior) -> f64 {
     let sse: f64 = dy.iter().zip(yhat).map(|(a, b)| (a - b).powi(2)).sum();
-    let shape = TAU_A + yhat.len() as f64 / 2.0;
-    let rate = TAU_B + sse / 2.0;
+    let shape = prior.tau_a + yhat.len() as f64 / 2.0;
+    let rate = prior.tau_b + sse / 2.0;
     Gamma::new(shape, 1.0 / rate).unwrap().sample(rng)
 }
 
@@ -237,6 +255,7 @@ pub struct Space<'a> {
     pub metric: &'a Metric,
     pub bounds: &'a Bounds,
     pub delta: f64,
+    pub mu_prec: f64,
 }
 
 /// One Metropolis-Hastings update of a partition. The proposal is a fresh draw
@@ -253,7 +272,7 @@ pub fn update_partition<R: Rng>(
     let proposal = Partition::new(centers, space.rows, space.metric);
     let (s0, n0) = current.cell_stats(r);
     let (s1, n1) = proposal.cell_stats(r);
-    let log_ratio = log_marginal(&s1, &n1, tau) - log_marginal(&s0, &n0, tau);
+    let log_ratio = log_marginal(&s1, &n1, tau, space.mu_prec) - log_marginal(&s0, &n0, tau, space.mu_prec);
     if log_ratio > rng.gen::<f64>().ln() {
         proposal
     } else {
@@ -267,26 +286,51 @@ pub struct Sobj {
     pub s_mat: Vec<Vec<f64>>,
 }
 
+/// A fitted model. Only kept draws (after burn-in and thinning) are stored.
+/// Cell means are on the internal scale; fitted values and tau are in the
+/// original units of y.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Retval {
     pub metric: Metric,
     pub bounds: Bounds,
+    pub y_min: f64,
+    pub y_range: f64,
     pub s_list: Vec<Vec<Sobj>>,
     pub mu_list: Vec<Vec<Vec<f64>>>,
     pub tau_vec: Vec<f64>,
     pub yhat_mat: Vec<Vec<f64>>,
-    pub ymean: f64,
 }
 
-/// Sampler settings.
+impl Retval {
+    fn to_original(&self, scaled: f64) -> f64 {
+        self.y_min + self.y_range * (scaled + 0.5)
+    }
+}
+
+/// Sampler settings. The sampler runs `burn_in + n_samples * thin` iterations
+/// and keeps every `thin`-th one after the burn-in.
 pub struct Settings {
     pub n_samples: usize,
+    pub burn_in: usize,
+    pub thin: usize,
     pub n_trees: usize,
     pub delta: f64,
+    pub prior: Prior,
+}
+
+/// Rescale y to [-0.5, 0.5]. Returns the scaled values, the minimum and the range.
+pub fn scale_y(y: &[f64]) -> Result<(Vec<f64>, f64, f64), String> {
+    let lo = y.iter().cloned().fold(f64::INFINITY, f64::min);
+    let hi = y.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    let range = hi - lo;
+    if !(range > 0.0 && range.is_finite()) {
+        return Err("'y' must have at least two different finite values.".into());
+    }
+    Ok((y.iter().map(|v| (v - lo) / range - 0.5).collect(), lo, range))
 }
 
 /// Run the sampler on `rows` (one predictor vector per observation).
-/// Row `s` of `yhat_mat` holds the fitted values after scan `s`; row 0 is the initial state.
+/// Row `s` of `yhat_mat` holds the fitted values of the `s`-th kept draw.
 pub fn run<R: Rng>(
     rng: &mut R,
     y: &[f64],
@@ -294,17 +338,22 @@ pub fn run<R: Rng>(
     metric: Metric,
     bounds: Bounds,
     settings: &Settings,
-    mut progress: impl FnMut(usize),
-) -> Retval {
+    mut progress: impl FnMut(usize, usize),
+) -> Result<Retval, String> {
     let n = y.len();
-    let Settings { n_samples, n_trees, delta } = *settings;
-    assert!(rows.len() == n, "y and the predictors must have the same number of rows");
-    assert!(n_samples >= 1 && n_trees >= 1);
-    let ymean = mean(y);
-    let dy: Vec<f64> = y.iter().map(|v| v - ymean).collect();
-    let space = Space { rows, metric: &metric, bounds: &bounds, delta };
+    let Settings { n_samples, burn_in, thin, n_trees, delta, prior } = *settings;
+    if rows.len() != n {
+        return Err("'y' and the predictors must have the same number of rows.".into());
+    }
+    if n_samples < 1 || n_trees < 1 || thin < 1 {
+        return Err("'n_samples', 'n_trees' and 'thin' must be at least 1.".into());
+    }
+    let (dy, y_min, y_range) = scale_y(y)?;
+    let space = Space { rows, metric: &metric, bounds: &bounds, delta, mu_prec: prior.mu_prec };
+    let total = burn_in + n_samples * thin;
+    let unscale = |v: f64| y_min + y_range * (v + 0.5);
 
-    let mut tau = 1.0;
+    let mut tau = prior.tau_a / prior.tau_b;
     let mut tau_vec = Vec::with_capacity(n_samples);
     let mut s_list = Vec::with_capacity(n_samples);
     let mut mu_list = Vec::with_capacity(n_samples);
@@ -319,7 +368,7 @@ pub fn run<R: Rng>(
     for t in 0..n_trees {
         let p = Partition::new(draw_centers(rng, delta, &bounds), rows, &metric);
         let (s, c) = p.cell_stats(&zeros);
-        let mu = sample_mu(rng, &s, &c, tau);
+        let mu = sample_mu(rng, &s, &c, tau, prior.mu_prec);
         for i in 0..n {
             contribution[t][i] = mu[p.cell[i]];
             yhat[i] += contribution[t][i];
@@ -327,14 +376,10 @@ pub fn run<R: Rng>(
         trees.push(p);
         mus.push(mu);
     }
-    s_list.push(trees.iter().map(|p| Sobj { s_mat: p.centers.clone() }).collect());
-    mu_list.push(mus.clone());
-    yhat_mat.push(yhat.iter().map(|v| v + ymean).collect());
-    tau_vec.push(tau);
 
     let mut r = vec![0.0; n];
-    for scan in 1..n_samples {
-        progress(scan);
+    for iter in 1..=total {
+        progress(iter, total);
         for t in 0..n_trees {
             // Partial residual: data minus the fit of every other tree.
             for i in 0..n {
@@ -342,24 +387,26 @@ pub fn run<R: Rng>(
             }
             trees[t] = update_partition(rng, &trees[t], &r, tau, &space);
             let (s, c) = trees[t].cell_stats(&r);
-            mus[t] = sample_mu(rng, &s, &c, tau);
+            mus[t] = sample_mu(rng, &s, &c, tau, prior.mu_prec);
             for i in 0..n {
                 let new = mus[t][trees[t].cell[i]];
                 yhat[i] += new - contribution[t][i];
                 contribution[t][i] = new;
             }
         }
-        tau = sample_tau(rng, &yhat, &dy);
-        s_list.push(trees.iter().map(|p| Sobj { s_mat: p.centers.clone() }).collect());
-        mu_list.push(mus.clone());
-        yhat_mat.push(yhat.iter().map(|v| v + ymean).collect());
-        tau_vec.push(tau);
+        tau = sample_tau(rng, &yhat, &dy, &prior);
+        if iter > burn_in && (iter - burn_in) % thin == 0 {
+            s_list.push(trees.iter().map(|p| Sobj { s_mat: p.centers.clone() }).collect());
+            mu_list.push(mus.clone());
+            yhat_mat.push(yhat.iter().map(|&v| unscale(v)).collect());
+            tau_vec.push(tau / (y_range * y_range));
+        }
     }
 
-    Retval { metric, bounds, s_list, mu_list, tau_vec, yhat_mat, ymean }
+    Ok(Retval { metric, bounds, y_min, y_range, s_list, mu_list, tau_vec, yhat_mat })
 }
 
-/// Predictions at new rows: one row per stored scan, one column per new row.
+/// Predictions at new rows: one row per kept draw, one column per new row.
 pub fn predict(fit: &Retval, new_rows: &[Vec<f64>]) -> Vec<Vec<f64>> {
     fit.s_list
         .iter()
@@ -368,12 +415,12 @@ pub fn predict(fit: &Retval, new_rows: &[Vec<f64>]) -> Vec<Vec<f64>> {
             new_rows
                 .iter()
                 .map(|x| {
-                    fit.ymean
-                        + trees
-                            .iter()
-                            .zip(mus)
-                            .map(|(s, mu)| mu[fit.metric.nearest(x, &s.s_mat)])
-                            .sum::<f64>()
+                    let scaled: f64 = trees
+                        .iter()
+                        .zip(mus)
+                        .map(|(s, mu)| mu[fit.metric.nearest(x, &s.s_mat)])
+                        .sum();
+                    fit.to_original(scaled)
                 })
                 .collect()
         })
@@ -478,28 +525,41 @@ mod tests {
 
     #[test]
     fn log_marginal_matches_numerical_integral() {
-        // One cell: r_i ~ N(mu, 1/tau), mu ~ N(0, 1). Compare differences between two
-        // residual vectors so the dropped terms cancel.
+        // One cell: r_i ~ N(mu, 1/tau), mu ~ N(0, 1/a). The closed form drops only
+        // -tau/2 * sum(r^2) and the per-observation normal constants, which are the
+        // same for every partition, so it must match the integral exactly. This
+        // includes the ln(a) term that matters when partitions have different
+        // numbers of cells.
         let tau = 1.7;
-        let r1 = [0.3, -0.4, 1.1];
-        let r2 = [0.8, 0.1, -0.9];
         let ss = |r: &[f64]| r.iter().map(|v| v * v).sum::<f64>();
-        let integral = |r: &[f64]| {
-            let (lo, hi, m) = (-10.0, 10.0, 200_000);
-            let h = (hi - lo) / m as f64;
-            (0..m)
-                .map(|k| {
-                    let mu = lo + (k as f64 + 0.5) * h;
-                    let ll: f64 = r.iter().map(|v| -0.5 * tau * (v - mu).powi(2)).sum();
-                    (ll - 0.5 * mu * mu).exp() * h
-                })
-                .sum::<f64>()
-                .ln()
-        };
-        let lm = |r: &[f64]| log_marginal(&[r.iter().sum()], &[r.len() as f64], tau) - 0.5 * tau * ss(r);
-        let numeric = integral(&r1) - integral(&r2);
-        let closed = lm(&r1) - lm(&r2);
-        assert!((numeric - closed).abs() < 1e-6, "{numeric} vs {closed}");
+        for a in [1.0, 3.0, 40.0] {
+            for r in [vec![0.3, -0.4, 1.1], vec![0.8, 0.1, -0.9, 0.2]] {
+                let (lo, hi, m) = (-10.0, 10.0, 200_000);
+                let h = (hi - lo) / m as f64;
+                let numeric = (0..m)
+                    .map(|k| {
+                        let mu = lo + (k as f64 + 0.5) * h;
+                        let ll: f64 = r.iter().map(|v| -0.5 * tau * (v - mu).powi(2)).sum();
+                        let prior = (a / (2.0 * std::f64::consts::PI)).sqrt() * (-0.5 * a * mu * mu).exp();
+                        ll.exp() * prior * h
+                    })
+                    .sum::<f64>()
+                    .ln();
+                let closed = log_marginal(&[r.iter().sum()], &[r.len() as f64], tau, a) - 0.5 * tau * ss(&r);
+                assert!((numeric - closed).abs() < 1e-6, "a = {a}: {numeric} vs {closed}");
+            }
+        }
+    }
+
+    #[test]
+    fn bart_prior_scales_with_k_and_trees() {
+        let p = Prior::bart(2.0, 50, 1.5, 0.1);
+        // sd = 0.5 / (2 * sqrt(50)), so precision = 800.
+        assert!((p.mu_prec - 800.0).abs() < 1e-9);
+        let (ys, lo, range) = scale_y(&[3.0, 5.0, 11.0]).unwrap();
+        assert_eq!((lo, range), (3.0, 8.0));
+        assert_eq!(ys, vec![-0.5, -0.25, 0.5]);
+        assert!(scale_y(&[2.0, 2.0]).is_err());
     }
 
     #[test]
@@ -511,7 +571,7 @@ mod tests {
         let rows = vec![vec![0.0, 0.0], vec![1.0, 1.0]];
         let metric = Metric::new(&rows, None, true, None).unwrap();
         let bounds = Bounds::from_data(&rows);
-        let space = Space { rows: &rows, metric: &metric, bounds: &bounds, delta };
+        let space = Space { rows: &rows, metric: &metric, bounds: &bounds, delta, mu_prec: 800.0 };
         let r = [0.5, -0.5];
         let mut p = Partition::new(draw_centers(&mut rng, delta, &bounds), &rows, &metric);
         let m = 20_000;
@@ -531,14 +591,18 @@ mod tests {
     fn same_seed_same_result() {
         let y = [1.0, 2.0, 3.0, 4.0];
         let rows = vec![vec![0.1, 5.0], vec![0.3, 4.0], vec![0.6, 2.0], vec![0.9, 1.0]];
-        let settings = Settings { n_samples: 20, n_trees: 5, delta: 2.0 };
+        let settings = Settings { n_samples: 20, burn_in: 5, thin: 2, n_trees: 5, delta: 2.0, prior: Prior::bart(2.0, 5, 1.5, 0.1) };
         let fit = |seed| {
             let metric = Metric::new(&rows, None, true, None).unwrap();
-            run(&mut Pcg64Mcg::seed_from_u64(seed), &y, &rows, metric, Bounds::from_data(&rows), &settings, |_| {})
+            run(&mut Pcg64Mcg::seed_from_u64(seed), &y, &rows, metric, Bounds::from_data(&rows), &settings, |_, _| {}).unwrap()
         };
         let (a, b) = (fit(7), fit(7));
         assert_eq!(a.yhat_mat, b.yhat_mat);
         assert_eq!(a.tau_vec, b.tau_vec);
+        // Only kept draws are stored.
+        assert_eq!(a.yhat_mat.len(), 20);
+        assert_eq!(a.s_list.len(), 20);
+        assert_eq!(a.tau_vec.len(), 20);
     }
 
     /// Fit y = truth + N(0, 0.25^2) and check the fit, the noise level, and that
@@ -551,19 +615,23 @@ mod tests {
         let n = rows.len();
         let noise = Normal::new(0.0, 0.25).unwrap();
         let y: Vec<f64> = truth.iter().map(|t| t + noise.sample(&mut rng)).collect();
-        let settings = Settings { n_samples: 600, n_trees: 20, delta: 4.0 };
-        let burn = 200;
+        // Noise prior calibrated as in the R code: shape 3/2, with 10% prior
+        // probability that the noise sd exceeds the sd of y.
+        let (ys, _, _) = scale_y(&y).unwrap();
+        let tau_b = 3.0 * sd(&ys).powi(2) * 0.584_374_4 / 3.0 / 2.0;
+        let settings = Settings { n_samples: 400, burn_in: 200, thin: 1, n_trees: 20, delta: 4.0, prior: Prior::bart(2.0, 20, 1.5, tau_b) };
         let bounds = Bounds::from_data(&rows);
-        let fit = run(&mut rng, &y, &rows, metric, bounds, &settings, |_| {});
+        let fit = run(&mut rng, &y, &rows, metric, bounds, &settings, |_, _| {}).unwrap();
 
-        let kept = &fit.yhat_mat[burn..];
+        let kept = &fit.yhat_mat;
         let post_mean: Vec<f64> = (0..n).map(|i| kept.iter().map(|row| row[i]).sum::<f64>() / kept.len() as f64).collect();
         let rmse = (post_mean.iter().zip(&truth).map(|(a, b)| (a - b).powi(2)).sum::<f64>() / n as f64).sqrt();
         assert!(rmse < 0.35, "rmse {rmse}");
-        let sd_hat = mean(&fit.tau_vec[burn..].iter().map(|t| 1.0 / t.sqrt()).collect::<Vec<_>>());
+        let sd_hat = mean(&fit.tau_vec.iter().map(|t| 1.0 / t.sqrt()).collect::<Vec<_>>());
         assert!((sd_hat - 0.25).abs() < sd_tol, "sd {sd_hat}");
 
         let pred = predict(&fit, &rows);
+        assert_eq!(pred.len(), settings.n_samples);
         for s in [0, settings.n_samples / 2, settings.n_samples - 1] {
             for i in 0..n {
                 assert!((pred[s][i] - fit.yhat_mat[s][i]).abs() < 1e-9);

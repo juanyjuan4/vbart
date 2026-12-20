@@ -4,17 +4,13 @@
 \alias{fitted.vbart}
 \title{Fitted values from a vBart model}
 \usage{
-\method{fitted}{vbart}(object, draws = FALSE, burn_in = NULL, ...)
+\method{fitted}{vbart}(object, draws = FALSE, ...)
 }
 \arguments{
 \item{object}{A fitted model from \code{\link[=vbart]{vbart()}}.}
 
 \item{draws}{If \code{FALSE}, the posterior mean for each observation. If \code{TRUE},
-a matrix with one row per MCMC iteration (the first is the initial state)
-and one column per observation.}
-
-\item{burn_in}{Number of initial iterations to leave out of the posterior
-mean. Defaults to the first half. Not used when \code{draws = TRUE}.}
+a matrix with one row per kept draw and one column per observation.}
 
 \item{...}{Not used.}
 }
