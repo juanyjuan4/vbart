@@ -13,7 +13,7 @@ vbart_sampler(y, n_samples, n_trees, delta, lon, lat, seed = NULL)
 
 \item{n_trees}{Number of partitions summed in the model.}
 
-\item{delta}{Mean of the Poisson prior on the number of random centers per tree.}
+\item{delta}{Mean of the Poisson prior on the number of centers per tree, beyond the first.}
 
 \item{lon}{A numeric vector of longitudes in degrees, the same length as \code{y}.}
 
@@ -28,9 +28,10 @@ A fitted model as a JSON string, for use with \code{\link[=get_yhat_mat]{get_yha
 }
 \description{
 Runs the MCMC sampler for a sum of random Voronoi partitions ("trees") over
-geographic locations. In each tree, the number of random centers is
-Poisson(\code{delta}), each observation belongs to its nearest center by
-great-circle distance, and each cell has its own mean.
+geographic locations. In each tree, the number of centers is
+1 + Poisson(\code{delta}), drawn uniformly over the range of the data, each
+observation belongs to its nearest center by great-circle distance, and each
+cell has its own mean.
 }
 \examples{
 set.seed(1)

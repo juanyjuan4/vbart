@@ -14,5 +14,6 @@
 #' fit <- vbart_sampler(y, 200, 10, 2, lon, lat, seed = 1)
 #' pred <- predict_vbart(fit, c(-111, -109.5), c(40.7, 40.7))
 predict_vbart <- function(vbart_obj, new_lon, new_lat) {
-  .Call(.predict_vbart, vbart_obj, as.double(new_lon), as.double(new_lat))
+  new_x <- cbind(as.double(new_lon), as.double(new_lat))
+  .Call(.predict_vbart, vbart_obj, new_x)
 }
