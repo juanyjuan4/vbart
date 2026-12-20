@@ -3,12 +3,18 @@
 \docType{package}
 \name{vbart-package}
 \alias{vbart-package}
-\title{vbart: A Short Phrase in Title Case}
+\title{vbart: Bayesian Additive Regression with Random Voronoi Partitions}
 \description{
-One paragraph description of what the package does.
+Fits a sum of random Voronoi partitions ("trees") to a numeric response by Markov chain Monte Carlo, in the spirit of Bayesian additive regression trees. In each tree, the number of centers follows a Poisson distribution, centers are placed uniformly over the range of the predictors, and each observation belongs to its nearest center. Distances are standardized Euclidean by default, with great-circle (haversine) distance available for a longitude and latitude pair, so spatial and non-spatial predictors can be combined. The sampler is written in Rust.
 }
 \author{
-\strong{Maintainer}: First Last \email{name@gmail.com} (\href{https://orcid.org/ORCID-ID}{ORCID})
+\strong{Maintainer}: John Whetten \email{73352285+juanyjuan4@users.noreply.github.com}
+
+Authors:
+\itemize{
+  \item Daniel Smith
+  \item Benjamin Dahl
+}
 
 Other contributors:
 \itemize{

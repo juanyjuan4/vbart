@@ -99,7 +99,9 @@ run <- function(..., minimum_version = ".", search_methods = c("cache", "convent
       msg(sprintf("Method bypassed by %s environment variable.\n", bypass_env_var))
       return(NULL)
     }
-    cargo_cmd <- normalizePath(cargo_cmd, mustWork = FALSE)
+    # Do not resolve symbolic links: rustup installs 'cargo' as a link to
+    # 'rustup', and calling the link target directly runs rustup instead.
+    cargo_cmd <- if (windows) normalizePath(cargo_cmd, mustWork = FALSE) else path.expand(cargo_cmd)
     check_candidate <- function() {
       msg(sprintf("Trying to use Cargo at: %s\n", cargo_cmd))
       if (!file.exists(cargo_cmd)) {

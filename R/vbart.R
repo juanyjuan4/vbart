@@ -139,6 +139,15 @@ predict.vbart <- function(object, newdata, draws = FALSE, ...) {
   summarize_draws(.Call(.predict_vbart, object$fit, new_x), draws)
 }
 
+#' Print a vBart model
+#'
+#' Shows the data size, the number of trees and draws, the distance setup, and
+#' the posterior mean of the noise standard deviation.
+#'
+#' @param x A fitted model from [vbart()].
+#' @param ... Not used.
+#'
+#' @return `x`, invisibly.
 #' @export
 print.vbart <- function(x, ...) {
   sigma <- 1 / sqrt(.Call(.get_tau, x$fit))
